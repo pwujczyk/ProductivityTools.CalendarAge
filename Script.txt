@@ -1,0 +1,72 @@
+/**
+ * Iterates through calendar events, finds yearly recurring ones (like birthdays),
+ * and updates their titles with the years elapsed since the series started.
+ * e.g., "John's Birthday" becomes "John's Birthday (35)"
+ */
+function updateBirthdayTitles() {
+  // --- CONFIGURATION ---
+  const CALENDAR_ID = 'eik1mnlact1ckfirsv0lfoshvk@group.calendar.google.com'; // Use 'primary' or a specific calendar email
+  const SEARCH_QUERY = 'Birthday'; // Text to search for
+  const CURRENT_YEAR = new Date().getFullYear(); // e.g., 2026
+  // ---------------------
+
+  console.log(`Updating Master Series for '${SEARCH_QUERY}' with age calculated from ${CURRENT_YEAR}...`);
+
+  // List events within the range. singleEvents: true expands recurring events into individual instances
+  let pageToken = null;
+  let totalUpdated = 0;
+  do {
+    // singleEvents: false returns the "Master" series (the rule definition),
+    // instead of the individual instances (the specific days).
+    const response = Calendar.Events.list(CALENDAR_ID, {
+      q: SEARCH_QUERY,
+      singleEvents: false,
+      pageToken: pageToken
+    });
+    const events = response.items;
+    if (events && events.length > 0) {
+      for (let i = 0; i < events.length; i++) {
+        if (processMasterSeries(events[i], CURRENT_YEAR, CALENDAR_ID)) {
+          totalUpdated++;
+        }
+      }
+    }
+    pageToken = response.nextPageToken;
+  } while (pageToken);
+  console.log(`Finished! Updated ${totalUpdated} recurring series.`);
+}
+
+function processMasterSeries(event, currentYear, calendarId) {
+  try {
+    // 1. Ensure it is a recurring Series
+    if (!event.recurrence || event.recurrence.length === 0) {
+      return false; // Not a recurring event
+    }
+    // 2. Ensure it is a YEARLY event (simple check)
+    // We check if the RRULE string contains "YEARLY"
+    const isYearly = event.recurrence.some(rule => rule.includes('FREQ=YEARLY'));
+    if (!isYearly) return false;
+    // 3. Calculate Age based on the Start Date of the series
+    const start = event.start.date || event.start.dateTime;
+    if (!start) return false;
+    const startYear = new Date(start).getFullYear();
+    const age = currentYear - startYear;
+    // 4. Update the Title
+    // Regex removes any existing " (#)" at the end to prevent duplicates like "John (40) (41)"
+    const originalSummary = event.summary;
+    const cleanSummary = originalSummary.replace(/\s\(\d+\)$/, '').trim();
+    const newSummary = `${cleanSummary} (${age})`;
+    // Only patch if the text actually changes
+    if (originalSummary !== newSummary) {
+      event.summary = newSummary;
+      
+      // Update the Master Series
+      Calendar.Events.patch(event, calendarId, event.id);
+      console.log(`Updated Series: "${originalSummary}" -> "${newSummary}" (Base Year: ${startYear})`);
+      return true;
+    }
+  } catch (e) {
+    console.error(`Error updating series ${event.summary}: ${e.message}`);
+  }
+  return false;
+}
